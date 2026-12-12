@@ -35,6 +35,8 @@ class AsciiWallpaperService : WallpaperService() {
         private var targetFps = 30
         private var frameDelayMs = 1000L / 30
         private var lastFrameNanos = 0L
+        private var backgroundColor = ColorPalette.DEFAULT_BACKGROUND
+        private var renderStyle = RenderStyle.ASCII
 
         private val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(this@AsciiWallpaperService)
 
@@ -75,30 +77,29 @@ class AsciiWallpaperService : WallpaperService() {
 
         private fun loadSettings() {
             // 1. Фигура
-            shapeType = prefs.getString("shape", "torus") ?: "torus"
+            shapeType = prefs.getString(AppPrefs.SHAPE, AppPrefs.DEFAULT_SHAPE) ?: AppPrefs.DEFAULT_SHAPE
 
             // 2. Скорость
-            val speedVal = prefs.getInt("speed", 50)
+            val speedVal = prefs.getInt(AppPrefs.SPEED, AppPrefs.DEFAULT_SPEED)
             speedMultiplier = (speedVal / 50f).coerceAtLeast(0.1f)
 
-            // 3. Цвет
-            val colorStr = prefs.getString("color", "green")
-            paint.color = when (colorStr) {
-                "amber" -> Color.parseColor("#FFBF00")
-                "white" -> Color.WHITE
-                else -> Color.GREEN
-            }
+            // 3. Цвет фигуры и фона (поддерживается старый ключ "color")
+            paint.color = AppPrefs.shapeColor(prefs)
+            backgroundColor = AppPrefs.backgroundColor(prefs)
+
+            // 3.1 Стиль отрисовки: ASCII или точки
+            renderStyle = AppPrefs.renderStyle(prefs)
 
             // 4. Размер символов
-            val sizeVal = prefs.getInt("size", 24)
+            val sizeVal = prefs.getInt(AppPrefs.SIZE, AppPrefs.DEFAULT_SIZE)
             paint.textSize = sizeVal.toFloat()
 
             // 5. Плотность сетки (10 по умолчанию = 1.0f)
-            val densityVal = prefs.getInt("density", 10)
+            val densityVal = prefs.getInt(AppPrefs.DENSITY, AppPrefs.DEFAULT_DENSITY)
             densityMultiplier = (densityVal / 10f).coerceAtLeast(0.5f)
 
             // 6. Частота кадров
-            val fpsVal = prefs.getInt("fps", 30).coerceIn(10, 120)
+            val fpsVal = prefs.getInt(AppPrefs.FPS, AppPrefs.DEFAULT_FPS).coerceIn(10, 120)
             targetFps = fpsVal
             frameDelayMs = (1000L / fpsVal).coerceAtLeast(1L)
         }
@@ -118,14 +119,15 @@ class AsciiWallpaperService : WallpaperService() {
             try {
                 canvas = holder.lockCanvas()
                 canvas?.let {
-                    it.drawColor(Color.BLACK)
+                    it.drawColor(backgroundColor)
 
                     // Передаем densityMultiplier в рендерер
                     when (shapeType) {
-                        "sphere" -> AsciiRenderer.renderSphere(it, paint, angleA, angleB, densityMultiplier)
-                        "cube" -> AsciiRenderer.renderCube(it, paint, angleA, angleB, densityMultiplier)
-                        "dna" -> AsciiRenderer.renderDna(it, paint, angleA, angleB, densityMultiplier)
-                        else -> AsciiRenderer.renderTorus(it, paint, angleA, angleB, densityMultiplier)
+                        "sphere" -> AsciiRenderer.renderSphere(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "cube" -> AsciiRenderer.renderCube(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "dna" -> AsciiRenderer.renderDna(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "tree" -> AsciiRenderer.renderTree(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        else -> AsciiRenderer.renderTorus(it, paint, angleA, angleB, densityMultiplier, renderStyle)
                     }
                 }
             } finally {

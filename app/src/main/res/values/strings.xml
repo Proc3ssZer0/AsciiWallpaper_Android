@@ -5,11 +5,15 @@
         <item>Тор (Бесконечная лента)</item>
         <item>Сфера</item>
         <item>Куб</item>
+        <item>ДНК</item>
+        <item>Новогодняя ёлка</item>
     </string-array>
     <string-array name="shape_values">
         <item>torus</item>
         <item>sphere</item>
         <item>cube</item>
+        <item>dna</item>
+        <item>tree</item>
     </string-array>
     <string-array name="colors">
         <item>Зеленый</item>
