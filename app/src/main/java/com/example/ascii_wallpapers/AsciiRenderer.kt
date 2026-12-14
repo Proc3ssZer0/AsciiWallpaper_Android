@@ -49,6 +49,17 @@ object AsciiRenderer {
     private const val DNA_MAX_SCENE_WIDTH = 560
     private const val DNA_MAX_SCENE_HEIGHT = 1800
     private val DNA_DEG_TO_RAD = (Math.PI / 180.0).toFloat()
+    // LUT «яркость пикселя -> символ»: заменяет Math.sqrt на каждую ячейку
+    // сетки таблицей из 256 значений, пересчитанной один раз при старте.
+    private val dnaShadeLut = CharArray(256) { lum ->
+        if (lum < 8) {
+            ' '
+        } else {
+            val maxIndex = shades.size - 1
+            val normalized = Math.sqrt(lum / 255.0)
+            shades[(normalized * maxIndex).toInt().coerceIn(0, maxIndex)]
+        }
+    }
 
     private class DnaGeometry(
         val starts: FloatArray,
@@ -84,11 +95,19 @@ object AsciiRenderer {
         isDither = false
     }
 
-    // Кэш cos/sin для колец тора и параллелей сферы
-    private var thetaCos = DoubleArray(0)
-    private var thetaSin = DoubleArray(0)
-    private var phiCos = DoubleArray(0)
-    private var phiSin = DoubleArray(0)
+    // --- Кэш cos/sin для колец тора и параллелей сферы ---
+    // Таблицы зависят только от шага выборки (он выводится из плотности и
+    // фигуры), поэтому при неизменных настройках пересчитывать их каждый
+    // кадр не нужно: ключ кэша — пара (количество точек, шаг). Значения
+    // хранятся во Float, потому что горячий цикл рендера работает в float.
+    private var thetaCos = FloatArray(0)
+    private var thetaSin = FloatArray(0)
+    private var phiCos = FloatArray(0)
+    private var phiSin = FloatArray(0)
+    private var trigThetaCount = 0
+    private var trigPhiCount = 0
+    private var trigThetaStep = 0.0
+    private var trigPhiStep = 0.0
 
     // Предповёрнутые вершины куба (заполняются в renderCube)
     private val cubeRotX = DoubleArray(8)
@@ -155,22 +174,39 @@ object AsciiRenderer {
         Arrays.fill(depthBuffer, 0, size, 0f)
     }
 
-    private fun ensureTrig(thetaCount: Int, phiCount: Int) {
+    /**
+     * Гарантирует таблицы cos/sin для заданных шагов. Пересчитывает их только
+     * при смене плотности или фигуры (когда шаг/количество точек отличаются
+     * от прошлых), поэтому кадры с одинаковыми настройками не тратят время
+     * на тригонометрию.
+     */
+    private fun ensureTrig(thetaCount: Int, phiCount: Int, thetaStep: Double, phiStep: Double) {
+        if (thetaCount == trigThetaCount && phiCount == trigPhiCount &&
+            thetaStep == trigThetaStep && phiStep == trigPhiStep
+        ) {
+            return
+        }
         if (thetaCos.size < thetaCount) {
-            thetaCos = DoubleArray(thetaCount)
-            thetaSin = DoubleArray(thetaCount)
+            thetaCos = FloatArray(thetaCount)
+            thetaSin = FloatArray(thetaCount)
         }
         if (phiCos.size < phiCount) {
-            phiCos = DoubleArray(phiCount)
-            phiSin = DoubleArray(phiCount)
+            phiCos = FloatArray(phiCount)
+            phiSin = FloatArray(phiCount)
         }
+        fillTrig(thetaCos, thetaSin, thetaCount, thetaStep)
+        fillTrig(phiCos, phiSin, phiCount, phiStep)
+        trigThetaCount = thetaCount
+        trigPhiCount = phiCount
+        trigThetaStep = thetaStep
+        trigPhiStep = phiStep
     }
 
-    private fun fillTrig(cosArr: DoubleArray, sinArr: DoubleArray, count: Int, step: Double) {
+    private fun fillTrig(cosArr: FloatArray, sinArr: FloatArray, count: Int, step: Double) {
         var angle = 0.0
         for (i in 0 until count) {
-            cosArr[i] = Math.cos(angle)
-            sinArr[i] = Math.sin(angle)
+            cosArr[i] = Math.cos(angle).toFloat()
+            sinArr[i] = Math.sin(angle).toFloat()
             angle += step
         }
     }
@@ -188,9 +224,9 @@ object AsciiRenderer {
             val chars = charBuffer
             val zBuffer = depthBuffer
 
-            val R = 2.0
-            val r = 1.0
-            val K2 = 5.0
+            val R = 2.0f
+            val r = 1.0f
+            val K2 = 5.0f
 
             // Шаг выборки поверхности уменьшается вместе с ячейкой,
             // иначе на плотной сетке появляются "дырки".
@@ -198,19 +234,19 @@ object AsciiRenderer {
             val phiStep = 0.02 / d
             val thetaCount = Math.ceil(2 * Math.PI / thetaStep).toInt()
             val phiCount = Math.ceil(2 * Math.PI / phiStep).toInt()
-            ensureTrig(thetaCount, phiCount)
-            fillTrig(thetaCos, thetaSin, thetaCount, thetaStep)
-            fillTrig(phiCos, phiSin, phiCount, phiStep)
+            ensureTrig(thetaCount, phiCount, thetaStep, phiStep)
 
-            val cosA = Math.cos(angleA)
-            val sinA = Math.sin(angleA)
-            val cosB = Math.cos(angleB)
-            val sinB = Math.sin(angleB)
+            val cosA = Math.cos(angleA).toFloat()
+            val sinA = Math.sin(angleA).toFloat()
+            val cosB = Math.cos(angleB).toFloat()
+            val sinB = Math.sin(angleB).toFloat()
 
-            val halfCols = cols / 2.0
-            val halfRows = rows / 2.0
+            val halfCols = cols / 2.0f
+            val halfRows = rows / 2.0f
             val shadesMax = shades.size - 1
 
+            // Горячий цикл — в float-арифметике: на большинстве CPU заметно
+            // дешевле double, а для сетки символов точности хватает с запасом.
             for (ti in 0 until thetaCount) {
                 val cosTheta = thetaCos[ti]
                 val sinTheta = thetaSin[ti]
@@ -231,17 +267,17 @@ object AsciiRenderer {
                     val x1 = x * cosB - z1 * sinB
                     val z2 = x * sinB + z1 * cosB
 
-                    val ooz = 1.0 / (z2 + K2)
-                    val xp = (halfCols + 25 * ooz * x1 * d).toInt()
-                    val yp = (halfRows - 12 * ooz * y1 * d).toInt()
+                    val ooz = 1.0f / (z2 + K2)
+                    val xp = (halfCols + 25f * ooz * x1 * d).toInt()
+                    val yp = (halfRows - 12f * ooz * y1 * d).toInt()
 
                     if (xp in 0 until cols && yp in 0 until rows) {
                         val idx = yp * cols + xp
                         if (ooz > zBuffer[idx]) {
-                            zBuffer[idx] = ooz.toFloat()
+                            zBuffer[idx] = ooz
                             // Освещение считаем только для видимых точек
                             val L = cosTheta * cosPhi * sinA - cosTheta * sinPhi * cosA * sinB - sinTheta * cosA * cosB
-                            val luminance = (L + 1) / 2
+                            val luminance = (L + 1f) / 2f
                             val shadeIndex = (luminance * shadesMax).toInt().coerceIn(0, shadesMax)
                             chars[idx] = shades[shadeIndex]
                         }
@@ -267,26 +303,25 @@ object AsciiRenderer {
             val chars = charBuffer
             val zBuffer = depthBuffer
 
-            val R = 2.0
-            val K2 = 5.0
+            val R = 2.0f
+            val K2 = 5.0f
 
             val thetaStep = 0.05 / d
             val phiStep = 0.05 / d
             val thetaCount = Math.ceil(Math.PI / thetaStep).toInt()
             val phiCount = Math.ceil(2 * Math.PI / phiStep).toInt()
-            ensureTrig(thetaCount, phiCount)
-            fillTrig(thetaCos, thetaSin, thetaCount, thetaStep)
-            fillTrig(phiCos, phiSin, phiCount, phiStep)
+            ensureTrig(thetaCount, phiCount, thetaStep, phiStep)
 
-            val cosA = Math.cos(angleA)
-            val sinA = Math.sin(angleA)
-            val cosB = Math.cos(angleB)
-            val sinB = Math.sin(angleB)
+            val cosA = Math.cos(angleA).toFloat()
+            val sinA = Math.sin(angleA).toFloat()
+            val cosB = Math.cos(angleB).toFloat()
+            val sinB = Math.sin(angleB).toFloat()
 
-            val halfCols = cols / 2.0
-            val halfRows = rows / 2.0
+            val halfCols = cols / 2.0f
+            val halfRows = rows / 2.0f
             val shadesMax = shades.size - 1
 
+            // Горячий цикл — в float-арифметике (см. renderTorus).
             for (ti in 0 until thetaCount) {
                 val sinTheta = thetaSin[ti]
                 val cosTheta = thetaCos[ti]
@@ -305,17 +340,17 @@ object AsciiRenderer {
                     val x1 = x * cosB - z1 * sinB
                     val z2 = x * sinB + z1 * cosB
 
-                    val ooz = 1.0 / (z2 + K2)
-                    val xp = (halfCols + 25 * ooz * x1 * d).toInt()
-                    val yp = (halfRows - 12 * ooz * y1 * d).toInt()
+                    val ooz = 1.0f / (z2 + K2)
+                    val xp = (halfCols + 25f * ooz * x1 * d).toInt()
+                    val yp = (halfRows - 12f * ooz * y1 * d).toInt()
 
                     if (xp in 0 until cols && yp in 0 until rows) {
                         val idx = yp * cols + xp
                         if (ooz > zBuffer[idx]) {
-                            zBuffer[idx] = ooz.toFloat()
+                            zBuffer[idx] = ooz
                             // Освещение считаем только для видимых точек
                             val L = x * sinB + y * cosA * cosB + z * sinA * cosB
-                            val luminance = (L + 1) / 2
+                            val luminance = (L + 1f) / 2f
                             val shadeIndex = (luminance * shadesMax).toInt().coerceIn(0, shadesMax)
                             chars[idx] = shades[shadeIndex]
                         }
@@ -591,16 +626,9 @@ object AsciiRenderer {
         gridBitmap.getPixels(pixels, 0, cols, 0, 0, cols, rows)
 
         val chars = charBuffer
-        val shadesMax = shades.size - 1
+        val lut = dnaShadeLut
         for (i in 0 until cellCount) {
-            val luminance = (pixels[i] ushr 8) and 0xFF
-            if (luminance < 8) {
-                chars[i] = ' '
-            } else {
-                val normalized = Math.sqrt(luminance / 255.0)
-                val index = (normalized * shadesMax).toInt().coerceIn(0, shadesMax)
-                chars[i] = shades[index]
-            }
+            chars[i] = lut[(pixels[i] ushr 8) and 0xFF]
         }
     }
 

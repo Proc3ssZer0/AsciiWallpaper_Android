@@ -117,7 +117,7 @@ class AsciiWallpaperService : WallpaperService() {
             val holder = surfaceHolder
             var canvas: Canvas? = null
             try {
-                canvas = holder.lockCanvas()
+                canvas = lockCanvasCompat(holder)
                 canvas?.let {
                     it.drawColor(backgroundColor)
 
@@ -138,5 +138,18 @@ class AsciiWallpaperService : WallpaperService() {
             angleA += 1.5 * speedMultiplier * deltaSeconds
             angleB += 0.9 * speedMultiplier * deltaSeconds
         }
+
+        /**
+         * Пытается получить аппаратно-ускоренный canvas: текст и примитивы
+         * исполняются через GPU, без софтверного копирования кадра. Если
+         * устройство или текущее состояние поверхности его не поддерживает —
+         * тихо откатываемся к обычному lockCanvas.
+         */
+        private fun lockCanvasCompat(holder: SurfaceHolder): Canvas? =
+            try {
+                holder.lockHardwareCanvas()
+            } catch (e: RuntimeException) {
+                holder.lockCanvas()
+            }
     }
 }
