@@ -10,10 +10,6 @@ import android.view.Choreographer
 import android.view.View
 import androidx.preference.PreferenceManager
 
-// Углы берутся по модулю 2π, чтобы не расти бесконечно при долгой работе
-// (float-точность остаётся стабильной).
-private const val TWO_PI = 2.0 * Math.PI
-
 /**
  * Небольшой живой предпросмотр обоев. Рисует ту же фигуру тем же рендерером
  * и с теми же настройками (плотность, скорость, стиль), что и сервис обоев, —
@@ -62,9 +58,10 @@ class AsciiPreviewView @JvmOverloads constructor(
                 if (elapsed >= frameDelay) {
                     val dt = (elapsed / 1_000_000_000.0).coerceAtMost(0.1)
                     lastFrameNanos = frameTimeNanos
-                    // Углы берём по модулю 2π, чтобы не расти бесконечно (см. TWO_PI).
-                    angleA = (angleA + 1.5 * speedMultiplier * dt) % TWO_PI
-                    angleB = (angleB + 0.9 * speedMultiplier * dt) % TWO_PI
+                    // Углы берём по модулю ANGLE_WRAP_PERIOD, чтобы не расти
+                    // бесконечно; это не просто 2π — см. комментарий в AsciiRenderer.
+                    angleA = (angleA + 1.5 * speedMultiplier * dt) % AsciiRenderer.ANGLE_WRAP_PERIOD
+                    angleB = (angleB + 0.9 * speedMultiplier * dt) % AsciiRenderer.ANGLE_WRAP_PERIOD
                     invalidate()
                 }
             }

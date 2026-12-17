@@ -12,10 +12,6 @@ import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import androidx.preference.PreferenceManager
 
-// Углы берутся по модулю 2π, чтобы не расти бесконечно при долгой работе
-// (float-точность остаётся стабильной).
-private const val TWO_PI = 2.0 * Math.PI
-
 class AsciiWallpaperService : WallpaperService() {
     override fun onCreateEngine(): Engine = AsciiEngine()
 
@@ -143,9 +139,11 @@ class AsciiWallpaperService : WallpaperService() {
             }
 
             // 0.05 и 0.03 на кадр при 30 FPS -> 1.5 и 0.9 рад/с.
-            // Углы берём по модулю 2π, чтобы не расти бесконечно (см. TWO_PI).
-            angleA = (angleA + 1.5 * speedMultiplier * deltaSeconds) % TWO_PI
-            angleB = (angleB + 0.9 * speedMultiplier * deltaSeconds) % TWO_PI
+            // Углы берём по модулю ANGLE_WRAP_PERIOD, чтобы не расти бесконечно.
+            // Это не просто 2π — см. комментарий в AsciiRenderer (внутренние
+            // нецелые множители рендереров иначе давали бы скачок анимации).
+            angleA = (angleA + 1.5 * speedMultiplier * deltaSeconds) % AsciiRenderer.ANGLE_WRAP_PERIOD
+            angleB = (angleB + 0.9 * speedMultiplier * deltaSeconds) % AsciiRenderer.ANGLE_WRAP_PERIOD
         }
 
         /**
