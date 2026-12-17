@@ -142,6 +142,20 @@
                             android:paddingEnd="2dp"
                             android:textSize="12sp"
                             android:text="Ёлка" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnMatrix"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingStart="2dp"
+                            android:paddingEnd="2dp"
+                            android:textSize="12sp"
+                            android:text="Дождь" />
                     </com.google.android.material.button.MaterialButtonToggleGroup>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

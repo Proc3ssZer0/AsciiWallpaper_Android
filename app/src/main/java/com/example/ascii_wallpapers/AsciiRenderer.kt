@@ -7,12 +7,47 @@ import android.graphics.Paint
 import android.graphics.Rect
 import java.util.Arrays
 
-object AsciiRenderer {
-    private val shades = charArrayOf('.', ',', '-', '~', ':', ';', '=', '!', '*', '#', '$', '@')
+/**
+ * ASCII-рендерер: заполняет сетку символов и рисует её на canvas.
+ *
+ * Держит мутабельное состояние (буферы, тригонометрические таблицы, битмапы
+ * ДНК, состояние дождя), поэтому это класс, а не синглтон: у каждого
+ * потребителя (обои, предпросмотр) должен быть свой экземпляр. Не потокобезопасен —
+ * использовать из одного потока (обычно main).
+ */
+class AsciiRenderer {
+    companion object {
+        // Плотность: 1.0 — базовый размер символа, больше — символов больше и они мельче.
+        const val MIN_DENSITY = 0.5f
+        const val MAX_DENSITY = 3f
 
-    // Плотность: 1.0 — базовый размер символа, больше — символов больше и они мельче.
-    private const val MIN_DENSITY = 0.5f
-    private const val MAX_DENSITY = 3f
+        // --- ДНК: константы сцены ---
+        private const val DNA_CAMERA_DISTANCE = 7f
+        private const val DNA_HEIGHT = 5.05f
+        private const val DNA_RADIUS = 0.725f
+        private const val DNA_TURNS = 4.6f
+        private const val DNA_BACKBONE_SEGMENTS = 190
+        private const val DNA_RUNG_COUNT = 42
+        private const val DNA_DIAGONAL_DEGREES = -33f
+        private const val DNA_DIAGONAL_ZOOM = 1.22f
+        private const val DNA_DEPTH_FLOOR = 0.78f
+        // Референс крутит спираль на ~12°/с при своей базовой скорости. У нас
+        // angleB на базовой скорости — 0.9 рад/с, поэтому масштабируем вращение,
+        // чтобы ДНК не «мельтешила» и читалась так же плавно.
+        private const val DNA_SPIN_SCALE = 0.235f
+        private const val DNA_BACKBONE_CORE_WIDTH = 0.78f
+        private const val DNA_BACKBONE_GLOW_WIDTH = 1.75f
+        private const val DNA_RUNG_CORE_WIDTH = 0.48f
+        private const val DNA_RUNG_GLOW_WIDTH = 1.15f
+        private const val DNA_RUNG_BRIGHTNESS = 0.66f
+        private const val DNA_SAMPLES_PER_CELL = 3
+        // Ограничиваем размер offscreen-сцены, как в референсе: при высокой
+        // плотности сетки лишние пиксели почти не видны, но заметно бьют по FPS.
+        private const val DNA_MAX_SCENE_WIDTH = 560
+        private const val DNA_MAX_SCENE_HEIGHT = 1800
+    }
+
+    private val shades = charArrayOf('.', ',', '-', '~', ':', ';', '=', '!', '*', '#', '$', '@')
 
     // --- Переиспользуемые буферы (не выделяем память каждый кадр) ---
     private var charBuffer = CharArray(0)
@@ -24,30 +59,8 @@ object AsciiRenderer {
     private val dotCounts = IntArray(8)
 
     // --- ДНК: гладкая 3D-сцена, отрисованная в маленький Bitmap и затем
-    // отфильтрованная в сетку символов/точек (подход как в референсе). ---
-    private const val DNA_CAMERA_DISTANCE = 7f
-    private const val DNA_HEIGHT = 5.05f
-    private const val DNA_RADIUS = 0.725f
-    private const val DNA_TURNS = 4.6f
-    private const val DNA_BACKBONE_SEGMENTS = 190
-    private const val DNA_RUNG_COUNT = 42
-    private const val DNA_DIAGONAL_DEGREES = -33f
-    private const val DNA_DIAGONAL_ZOOM = 1.22f
-    private const val DNA_DEPTH_FLOOR = 0.78f
-    // Референс крутит спираль на ~12°/с при своей базовой скорости. У нас
-    // angleB на базовой скорости — 0.9 рад/с, поэтому масштабируем вращение,
-    // чтобы ДНК не «мельтешила» и читалась так же плавно.
-    private const val DNA_SPIN_SCALE = 0.235f
-    private const val DNA_BACKBONE_CORE_WIDTH = 0.78f
-    private const val DNA_BACKBONE_GLOW_WIDTH = 1.75f
-    private const val DNA_RUNG_CORE_WIDTH = 0.48f
-    private const val DNA_RUNG_GLOW_WIDTH = 1.15f
-    private const val DNA_RUNG_BRIGHTNESS = 0.66f
-    private const val DNA_SAMPLES_PER_CELL = 3
-    // Ограничиваем размер offscreen-сцены, как в референсе: при высокой
-    // плотности сетки лишние пиксели почти не видны, но заметно бьют по FPS.
-    private const val DNA_MAX_SCENE_WIDTH = 560
-    private const val DNA_MAX_SCENE_HEIGHT = 1800
+    // отфильтрованная в сетку символов/точек (подход как в референсе).
+    // Константы сцены (DNA_*) — в companion object выше. ---
     private val DNA_DEG_TO_RAD = (Math.PI / 180.0).toFloat()
     // LUT «яркость пикселя -> символ»: заменяет Math.sqrt на каждую ячейку
     // сетки таблицей из 256 значений, пересчитанной один раз при старте.
@@ -880,6 +893,125 @@ object AsciiRenderer {
             paint.color = baseColor
             paint.style = baseStyle
         }
+    }
+
+    // --- 6. МАТРИЧНЫЙ ДОЖДЬ (цифровой дождь) ---
+    // Колонки символов, падающие вниз по экрану: «голова» — самый яркий символ,
+    // хвост тускнеет и содержит пробелы. В отличие от фигур дождь хранит состояние
+    // (положения голов и скорости колонок) между кадрами — у экземпляра рендерера
+    // свой потребитель, поэтому общего состояния ни с кем не делит.
+    // Плотность символов убывает от головы к хвосту; в стиле DOTS эти же символы
+    // дают и размер точки (голова — самая крупная).
+    private val matrixCharset = charArrayOf(
+        '@', '#', '%', '&', 'o', '+', '*', '=', '-', ':', ';', '.'
+    )
+    // Базовая скорость падения (ячеек/сек при плотности 1.0), длина хвоста
+    // (доля высоты экрана) и то, как часто символ в ячейке меняется.
+    private val matrixBaseSpeed = 9f
+    private val matrixMinTail = 0.22f
+    private val matrixMaxTail = 0.55f
+    private val matrixCharIntervalNanos = 350_000_000L
+
+    private var rainHeads = FloatArray(0)         // строка «головы» на колонку (в ячейках)
+    private var rainSpeeds = FloatArray(0)        // множитель скорости колонки
+    private var rainTailFractions = FloatArray(0) // длина хвоста колонки (доля высоты)
+    private var rainLastNanos = 0L
+
+    @Suppress("UNUSED_PARAMETER")
+    fun renderMatrix(
+        canvas: Canvas,
+        paint: Paint,
+        angleA: Double,
+        angleB: Double,
+        density: Float,
+        style: RenderStyle = RenderStyle.ASCII,
+        speed: Float = 1f
+    ) {
+        val baseTextSize = paint.textSize
+        val grid = prepareGrid(canvas, paint, density) ?: return
+        try {
+            val cols = grid.cols
+            val rows = grid.rows
+            val d = grid.projectionScale
+            prepareChars(cols, rows)
+            ensureRain(cols, rows)
+
+            val now = System.nanoTime()
+            // dt зажимаем, чтобы после паузы (например, обои были скрыты)
+            // дождь не «телепортировался».
+            val dt = if (rainLastNanos == 0L) {
+                0f
+            } else {
+                ((now - rainLastNanos) / 1_000_000_000.0).toFloat().coerceIn(0f, 0.1f)
+            }
+            rainLastNanos = now
+
+            // Чем плотнее сетка, тем больше ячеек в секунду нужно, чтобы
+            // визуальная скорость падения оставалась одинаковой.
+            val cellsPerSec = matrixBaseSpeed * d * speed.coerceAtLeast(0f)
+            val charTick = (now / matrixCharIntervalNanos).toInt()
+            val chars = charBuffer
+
+            for (x in 0 until cols) {
+                var head = rainHeads[x] + rainSpeeds[x] * cellsPerSec * dt
+                var tailFraction = rainTailFractions[x]
+
+                // Если хвост полностью вышел за низ экрана, колонка «начинает
+                // заново» сверху с новой скоростью и длиной хвоста.
+                if (head - tailFraction * rows > rows) {
+                    tailFraction = matrixMinTail + Math.random().toFloat() * (matrixMaxTail - matrixMinTail)
+                    rainTailFractions[x] = tailFraction
+                    rainSpeeds[x] = 0.6f + Math.random().toFloat()
+                    head = -tailFraction * rows * Math.random().toFloat()
+                }
+                rainHeads[x] = head
+
+                val tailCells = (tailFraction * rows).toInt().coerceAtLeast(2)
+                val headRow = Math.floor(head.toDouble()).toInt()
+                val firstRow = (headRow - tailCells).coerceAtLeast(0)
+                val lastRow = headRow.coerceAtMost(rows - 1)
+
+                for (y in firstRow..lastRow) {
+                    val dist = headRow - y // 0 у головы, tailCells на конце хвоста
+                    if (dist < 0 || dist >= tailCells) continue
+                    // ~1/8 ячеек хвоста оставляем пустыми — дождь не сплошной полосой.
+                    if ((matrixHash(x, y, charTick + 7) and 0x7FFFFFFF) % 8 == 0) continue
+                    // Яркость падает от головы к хвосту; jitter делает хвост
+                    // «зернистым», а не однотонной полосой.
+                    val level = dist * (matrixCharset.size - 2) / tailCells
+                    val jitter = (matrixHash(x, y, charTick) and 0x7FFFFFFF) % 3 - 1
+                    val idx = (level + jitter).coerceIn(0, matrixCharset.size - 1)
+                    chars[y * cols + x] = matrixCharset[idx]
+                }
+            }
+            drawChars(canvas, paint, cols, rows, grid.cellWidth, grid.cellHeight, style)
+        } finally {
+            paint.textSize = baseTextSize
+        }
+    }
+
+    /** Инициализирует состояние дождя, если число колонок изменилось (плотность/размер/поворот). */
+    private fun ensureRain(cols: Int, rows: Int) {
+        if (rainHeads.size == cols) return
+        rainHeads = FloatArray(cols)
+        rainSpeeds = FloatArray(cols)
+        rainTailFractions = FloatArray(cols)
+        rainLastNanos = 0L
+        for (x in 0 until cols) {
+            val tailFraction = matrixMinTail + Math.random().toFloat() * (matrixMaxTail - matrixMinTail)
+            rainTailFractions[x] = tailFraction
+            rainSpeeds[x] = 0.6f + Math.random().toFloat()
+            // Колонки стартуют в разных точках своего цикла — где-то над экраном,
+            // где-то в середине, чтобы в первом кадре не было сплошной «стены».
+            rainHeads[x] = Math.random().toFloat() * (rows * 1.3f) - tailFraction * rows
+        }
+    }
+
+    /** Простой детерминированный хэш: одинаковые (колонка, строка, временной срез) -> одинаковый символ. */
+    private fun matrixHash(x: Int, y: Int, tick: Int): Int {
+        var h = x * 374761393 + y * 668265261 + tick * 1274126177
+        h = (h xor (h ushr 13)) * 1274126177
+        return h xor (h ushr 16)
     }
 
     // --- Вспомогательная функция для отрисовки ---

@@ -45,6 +45,16 @@ object AppPrefs {
     fun backgroundColor(prefs: SharedPreferences): Int =
         prefs.getInt(BACKGROUND_COLOR, ColorPalette.DEFAULT_BACKGROUND)
 
+    /**
+     * Плотность сетки из настроек, зажатая в диапазон, который поддерживает
+     * рендерер. Единый источник правды и для обоев, и для предпросмотра —
+     * раньше каждый считал кламп по-своему, и при высокой плотности превью
+     * показывало не то, что на реальных обоях.
+     */
+    fun density(prefs: SharedPreferences): Float =
+        (prefs.getInt(DENSITY, DEFAULT_DENSITY) / 10f)
+            .coerceIn(AsciiRenderer.MIN_DENSITY, AsciiRenderer.MAX_DENSITY)
+
     fun renderStyle(prefs: SharedPreferences): RenderStyle =
         if (prefs.getString(RENDER_STYLE, STYLE_ASCII) == STYLE_DOTS) {
             RenderStyle.DOTS

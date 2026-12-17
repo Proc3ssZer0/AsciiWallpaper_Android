@@ -77,6 +77,7 @@ class SettingsActivity : AppCompatActivity() {
             "cube" -> toggleShape.check(R.id.btnCube)
             "dna" -> toggleShape.check(R.id.btnDna)
             "tree" -> toggleShape.check(R.id.btnTree)
+            "matrix" -> toggleShape.check(R.id.btnMatrix)
             else -> toggleShape.check(R.id.btnTorus)
         }
 
@@ -125,6 +126,7 @@ class SettingsActivity : AppCompatActivity() {
                 R.id.btnCube -> "cube"
                 R.id.btnDna -> "dna"
                 R.id.btnTree -> "tree"
+                R.id.btnMatrix -> "matrix"
                 else -> "torus"
             }
             prefs.edit().putString(AppPrefs.SHAPE, shape).apply()

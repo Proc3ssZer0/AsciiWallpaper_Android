@@ -12,11 +12,18 @@ import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import androidx.preference.PreferenceManager
 
+// Углы берутся по модулю 2π, чтобы не расти бесконечно при долгой работе
+// (float-точность остаётся стабильной).
+private const val TWO_PI = 2.0 * Math.PI
+
 class AsciiWallpaperService : WallpaperService() {
     override fun onCreateEngine(): Engine = AsciiEngine()
 
     inner class AsciiEngine : Engine() {
         private val handler = Handler(Looper.getMainLooper())
+        // У рендерера своё мутабельное состояние (буферы, таблицы, дождь),
+        // поэтому у движка обоев собственный экземпляр.
+        private val renderer = AsciiRenderer()
         private val paint = Paint().apply {
             color = Color.GREEN
             textSize = 24f
@@ -94,9 +101,9 @@ class AsciiWallpaperService : WallpaperService() {
             val sizeVal = prefs.getInt(AppPrefs.SIZE, AppPrefs.DEFAULT_SIZE)
             paint.textSize = sizeVal.toFloat()
 
-            // 5. Плотность сетки (10 по умолчанию = 1.0f)
-            val densityVal = prefs.getInt(AppPrefs.DENSITY, AppPrefs.DEFAULT_DENSITY)
-            densityMultiplier = (densityVal / 10f).coerceAtLeast(0.5f)
+            // 5. Плотность сетки (10 по умолчанию = 1.0f); кламп в поддерживаемый
+            // диапазон делает AppPrefs.density — тот же источник, что у предпросмотра
+            densityMultiplier = AppPrefs.density(prefs)
 
             // 6. Частота кадров
             val fpsVal = prefs.getInt(AppPrefs.FPS, AppPrefs.DEFAULT_FPS).coerceIn(10, 120)
@@ -123,20 +130,22 @@ class AsciiWallpaperService : WallpaperService() {
 
                     // Передаем densityMultiplier в рендерер
                     when (shapeType) {
-                        "sphere" -> AsciiRenderer.renderSphere(it, paint, angleA, angleB, densityMultiplier, renderStyle)
-                        "cube" -> AsciiRenderer.renderCube(it, paint, angleA, angleB, densityMultiplier, renderStyle)
-                        "dna" -> AsciiRenderer.renderDna(it, paint, angleA, angleB, densityMultiplier, renderStyle)
-                        "tree" -> AsciiRenderer.renderTree(it, paint, angleA, angleB, densityMultiplier, renderStyle)
-                        else -> AsciiRenderer.renderTorus(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "sphere" -> renderer.renderSphere(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "cube" -> renderer.renderCube(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "dna" -> renderer.renderDna(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "tree" -> renderer.renderTree(it, paint, angleA, angleB, densityMultiplier, renderStyle)
+                        "matrix" -> renderer.renderMatrix(it, paint, angleA, angleB, densityMultiplier, renderStyle, speedMultiplier)
+                        else -> renderer.renderTorus(it, paint, angleA, angleB, densityMultiplier, renderStyle)
                     }
                 }
             } finally {
                 canvas?.let { holder.unlockCanvasAndPost(it) }
             }
 
-            // 0.05 и 0.03 на кадр при 30 FPS -> 1.5 и 0.9 рад/с
-            angleA += 1.5 * speedMultiplier * deltaSeconds
-            angleB += 0.9 * speedMultiplier * deltaSeconds
+            // 0.05 и 0.03 на кадр при 30 FPS -> 1.5 и 0.9 рад/с.
+            // Углы берём по модулю 2π, чтобы не расти бесконечно (см. TWO_PI).
+            angleA = (angleA + 1.5 * speedMultiplier * deltaSeconds) % TWO_PI
+            angleB = (angleB + 0.9 * speedMultiplier * deltaSeconds) % TWO_PI
         }
 
         /**

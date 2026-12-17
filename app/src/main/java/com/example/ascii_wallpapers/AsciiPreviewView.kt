@@ -10,9 +10,14 @@ import android.view.Choreographer
 import android.view.View
 import androidx.preference.PreferenceManager
 
+// Углы берутся по модулю 2π, чтобы не расти бесконечно при долгой работе
+// (float-точность остаётся стабильной).
+private const val TWO_PI = 2.0 * Math.PI
+
 /**
- * Небольшой живой предпросмотр обоев. Рисует ту же фигуру тем же рендерером,
- * что и сервис, но с ограничением до 60 FPS и уменьшенной плотностью.
+ * Небольшой живой предпросмотр обоев. Рисует ту же фигуру тем же рендерером
+ * и с теми же настройками (плотность, скорость, стиль), что и сервис обоев, —
+ * с ограничением до 60 FPS.
  */
 class AsciiPreviewView @JvmOverloads constructor(
     context: Context,
@@ -21,6 +26,10 @@ class AsciiPreviewView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+
+    // У рендерера своё мутабельное состояние (буферы, таблицы, дождь),
+    // поэтому у представления собственный экземпляр.
+    private val renderer = AsciiRenderer()
 
     private val paint = Paint().apply {
         typeface = Typeface.MONOSPACE
@@ -53,8 +62,9 @@ class AsciiPreviewView @JvmOverloads constructor(
                 if (elapsed >= frameDelay) {
                     val dt = (elapsed / 1_000_000_000.0).coerceAtMost(0.1)
                     lastFrameNanos = frameTimeNanos
-                    angleA += 1.5 * speedMultiplier * dt
-                    angleB += 0.9 * speedMultiplier * dt
+                    // Углы берём по модулю 2π, чтобы не расти бесконечно (см. TWO_PI).
+                    angleA = (angleA + 1.5 * speedMultiplier * dt) % TWO_PI
+                    angleB = (angleB + 0.9 * speedMultiplier * dt) % TWO_PI
                     invalidate()
                 }
             }
@@ -66,8 +76,8 @@ class AsciiPreviewView @JvmOverloads constructor(
         shape = prefs.getString(AppPrefs.SHAPE, AppPrefs.DEFAULT_SHAPE) ?: AppPrefs.DEFAULT_SHAPE
         speedMultiplier = (prefs.getInt(AppPrefs.SPEED, AppPrefs.DEFAULT_SPEED) / 50f)
             .coerceAtLeast(0.1f)
-        densityMultiplier = (prefs.getInt(AppPrefs.DENSITY, AppPrefs.DEFAULT_DENSITY) / 10f)
-            .coerceIn(0.5f, 2f)
+        // Плотность считает AppPrefs.density — тот же кламп, что и у сервиса обоев
+        densityMultiplier = AppPrefs.density(prefs)
         shapeColor = AppPrefs.shapeColor(prefs)
         backgroundColor = AppPrefs.backgroundColor(prefs)
         targetFps = prefs.getInt(AppPrefs.FPS, AppPrefs.DEFAULT_FPS).coerceIn(15, 60)
@@ -98,11 +108,12 @@ class AsciiPreviewView @JvmOverloads constructor(
         paint.textSize = (width / 34f).coerceIn(6f, 40f)
 
         when (shape) {
-            "sphere" -> AsciiRenderer.renderSphere(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
-            "cube" -> AsciiRenderer.renderCube(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
-            "dna" -> AsciiRenderer.renderDna(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
-            "tree" -> AsciiRenderer.renderTree(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
-            else -> AsciiRenderer.renderTorus(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
+            "sphere" -> renderer.renderSphere(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
+            "cube" -> renderer.renderCube(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
+            "dna" -> renderer.renderDna(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
+            "tree" -> renderer.renderTree(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
+            "matrix" -> renderer.renderMatrix(canvas, paint, angleA, angleB, densityMultiplier, renderStyle, speedMultiplier)
+            else -> renderer.renderTorus(canvas, paint, angleA, angleB, densityMultiplier, renderStyle)
         }
     }
 

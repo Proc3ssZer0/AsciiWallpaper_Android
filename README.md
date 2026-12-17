@@ -25,7 +25,7 @@
 **ASCII Wallpapers** is a lightweight Android application that renders 3D shapes using characters (ASCII art) and brings them to life right on your home screen. No heavy OpenGL required — just pure math, Canvas, and a bit of magic.
 
 ### ✨ Features
-*   **3D Shapes:** Watch a spinning Torus (donut), Sphere, and Cube.
+*   **3D Shapes:** Watch a spinning Torus (donut), Sphere, Cube, DNA helix, Christmas tree, and Matrix digital rain.
 *   **Full Customization:**
     *   🎨 **Colors:** Terminal green, amber, and classic white.
     *   ⚡ **Speed:** Adjust the rotation speed of the shapes.
@@ -63,7 +63,7 @@ ASCII Wallpapers — это легковесное приложение для A
 
 ✨ Особенности
 
-· 3D-фигуры: Вращающийся Тор (бесконечная лента/пончик), Сфера и Куб.
+· 3D-фигуры: Вращающийся Тор (бесконечная лента/пончик), Сфера, Куб, спираль ДНК, новогодняя ёлка и матричный дождь.
 · Полная кастомизация:
   · 🎨 Цвета: Классический терминальный зеленый, янтарный и белый.
   · ⚡ Скорость: Регулировка скорости вращения фигур.

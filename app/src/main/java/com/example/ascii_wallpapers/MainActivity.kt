@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
             "cube" -> "Куб"
             "dna" -> "ДНК"
             "tree" -> "Ёлка"
+            "matrix" -> "Дождь"
             else -> "Тор"
         }
         val color = AppPrefs.shapeColor(prefs)
